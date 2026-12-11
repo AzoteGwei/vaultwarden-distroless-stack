@@ -35,10 +35,14 @@ docker compose -f templates/compose.yml run --rm vw-packer run --once
 docker compose -f templates/compose.yml run --rm vw-shipper run --once
 ```
 
-Decrypt and restore an archive (`.age` or `.pgp`) with the maintenance image:
+Decrypt and restore an archive (`.age` or `.pgp`) with the maintenance image (mount your private key read-only and a host output directory so the decrypted files persist after `--rm`):
 
 ```sh
-docker compose -f templates/compose.yml --profile maintenance run --rm vw-maintenance \
+mkdir -p ./restored
+docker compose -f templates/compose.yml --profile maintenance run --rm \
+  -v "$(pwd)/secret.key:/tmp/secret.key:ro" \
+  -v "$(pwd)/restored:/tmp/restored:rw" \
+  vw-maintenance \
   vw-packer decrypt \
     --input /staging/ready/s3-cold/vw-20261211T030000Z.tar.zst.age \
     --key /tmp/secret.key \

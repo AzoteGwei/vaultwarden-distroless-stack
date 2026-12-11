@@ -35,10 +35,14 @@ docker compose -f templates/compose.yml run --rm vw-packer run --once
 docker compose -f templates/compose.yml run --rm vw-shipper run --once
 ```
 
-使用维护镜像解密并恢复 `.age` 或 `.pgp` 备份：
+使用维护镜像解密并恢复 `.age` 或 `.pgp` 备份（临时只读挂载私钥文件，并挂载宿主机输出目录，避免 `--rm` 销毁容器时连带删除解密结果）：
 
 ```sh
-docker compose -f templates/compose.yml --profile maintenance run --rm vw-maintenance \
+mkdir -p ./restored
+docker compose -f templates/compose.yml --profile maintenance run --rm \
+  -v "$(pwd)/secret.key:/tmp/secret.key:ro" \
+  -v "$(pwd)/restored:/tmp/restored:rw" \
+  vw-maintenance \
   vw-packer decrypt \
     --input /staging/ready/s3-cold/vw-20261211T030000Z.tar.zst.age \
     --key /tmp/secret.key \
