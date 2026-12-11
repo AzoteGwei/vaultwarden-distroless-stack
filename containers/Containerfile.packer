@@ -12,6 +12,8 @@ FROM ${RUST_BUILDER_IMAGE} AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
         pkg-config \
         libssl-dev \
+        clang \
+        libclang-dev \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

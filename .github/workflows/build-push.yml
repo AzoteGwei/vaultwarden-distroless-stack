@@ -13,6 +13,10 @@ permissions:
   pages: write
   packages: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   DOCKERHUB_NAMESPACE: azotegwei
 
@@ -29,6 +33,7 @@ jobs:
 
   build-images:
     needs: rust-test
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -120,8 +125,6 @@ jobs:
           provenance: mode=max
           sbom: true
           tags: ${{ env.DOCKERHUB_NAMESPACE }}/${{ matrix.image }}:sha-${{ github.sha }}-${{ matrix.arch }}
-          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
           build-args: |
             RUST_BUILDER_IMAGE=${{ steps.versions.outputs.RUST_BUILDER_IMAGE }}
             DISTROLESS_CC_IMAGE=${{ steps.versions.outputs.DISTROLESS_CC_IMAGE }}
@@ -191,8 +194,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: pwa/pnpm-lock.yaml
 
       - name: Install PWA dependencies
         working-directory: pwa
