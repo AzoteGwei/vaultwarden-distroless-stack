@@ -1,0 +1,71 @@
+# syntax=docker/dockerfile:1.7
+
+ARG RUST_BUILDER_IMAGE=rust:1-trixie
+ARG DEBIAN_SLIM_IMAGE=debian:trixie-slim
+ARG DISTROLESS_CC_IMAGE=gcr.io/distroless/cc-debian13:nonroot
+
+# ---------------------------------------------------------------------------
+# Stage 1: Build vw-shipper
+# ---------------------------------------------------------------------------
+FROM ${RUST_BUILDER_IMAGE} AS builder
+
+WORKDIR /workspace
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/workspace/target \
+    cargo build --locked --release -p vw-shipper \
+    && cp target/release/vw-shipper /usr/local/bin/vw-shipper
+
+RUN ldd /usr/local/bin/vw-shipper
+
+# ---------------------------------------------------------------------------
+# Stage 2: Fetch and SHA-256 verify official static `rclone` release
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_SLIM_IMAGE} AS rclone-fetcher
+
+ARG TARGETARCH
+ARG RCLONE_VERSION=v1.76.1
+ARG RCLONE_SHA256_AMD64
+ARG RCLONE_SHA256_ARM64
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) SHA="${RCLONE_SHA256_AMD64}" ;; \
+        arm64) SHA="${RCLONE_SHA256_ARM64}" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    ARCHIVE="rclone-${RCLONE_VERSION}-linux-${TARGETARCH}.zip"; \
+    URL="https://github.com/rclone/rclone/releases/download/${RCLONE_VERSION}/${ARCHIVE}"; \
+    curl -fsSL "${URL}" -o "${ARCHIVE}"; \
+    echo "${SHA}  ${ARCHIVE}" | sha256sum -c -; \
+    unzip -q "${ARCHIVE}" -d /tmp; \
+    install -m 0755 "/tmp/rclone-${RCLONE_VERSION}-linux-${TARGETARCH}/rclone" /usr/local/bin/rclone
+
+# ---------------------------------------------------------------------------
+# Stage 3: Distroless runtime (egress-only container, never touches /data)
+# ---------------------------------------------------------------------------
+FROM ${DISTROLESS_CC_IMAGE}
+
+ENV RCLONE_BIN=/usr/local/bin/rclone \
+    RCLONE_CONFIG=/rclone/rclone.conf \
+    VW_CONFIG=/config/backup.toml \
+    VW_STATE_DIR=/state
+
+COPY --from=builder /usr/local/bin/vw-shipper /app/vw-shipper
+COPY --from=rclone-fetcher /usr/local/bin/rclone /usr/local/bin/rclone
+
+# Build-time smoke test: verify rclone binary and system TLS root certificates
+RUN ["/app/vw-shipper", "--self-test"]
+
+ENTRYPOINT ["/app/vw-shipper"]
+CMD ["daemon"]

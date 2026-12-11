@@ -1,0 +1,96 @@
+# syntax=docker/dockerfile:1.7
+
+ARG RUST_BUILDER_IMAGE=rust:1-trixie
+ARG DEBIAN_SLIM_IMAGE=debian:trixie-slim
+
+# ---------------------------------------------------------------------------
+# Stage 1: Build vw-packer (for first-class built-in PQC OpenPGP + age decrypt)
+# ---------------------------------------------------------------------------
+FROM ${RUST_BUILDER_IMAGE} AS packer-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        pkg-config \
+        libssl-dev \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/workspace/target \
+    cargo build --locked --release -p vw-packer \
+    && cp target/release/vw-packer /usr/local/bin/vw-packer
+
+# ---------------------------------------------------------------------------
+# Stage 2: Fetch verified static `age` (incl. age-keygen) & `rclone`
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_SLIM_IMAGE} AS tools-fetcher
+
+ARG TARGETARCH
+ARG AGE_VERSION=v1.4.0
+ARG AGE_SHA256_AMD64
+ARG AGE_SHA256_ARM64
+ARG RCLONE_VERSION=v1.76.1
+ARG RCLONE_SHA256_AMD64
+ARG RCLONE_SHA256_ARM64
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        tar \
+        unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) AGE_SHA="${AGE_SHA256_AMD64}"; RCLONE_SHA="${RCLONE_SHA256_AMD64}" ;; \
+        arm64) AGE_SHA="${AGE_SHA256_ARM64}"; RCLONE_SHA="${RCLONE_SHA256_ARM64}" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    AGE_ARCHIVE="age-${AGE_VERSION}-linux-${TARGETARCH}.tar.gz"; \
+    curl -fsSL "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${AGE_ARCHIVE}" -o "${AGE_ARCHIVE}"; \
+    echo "${AGE_SHA}  ${AGE_ARCHIVE}" | sha256sum -c -; \
+    tar -xzf "${AGE_ARCHIVE}" -C /tmp; \
+    install -m 0755 /tmp/age/age /usr/local/bin/age; \
+    install -m 0755 /tmp/age/age-keygen /usr/local/bin/age-keygen; \
+    RCLONE_ARCHIVE="rclone-${RCLONE_VERSION}-linux-${TARGETARCH}.zip"; \
+    curl -fsSL "https://github.com/rclone/rclone/releases/download/${RCLONE_VERSION}/${RCLONE_ARCHIVE}" -o "${RCLONE_ARCHIVE}"; \
+    echo "${RCLONE_SHA}  ${RCLONE_ARCHIVE}" | sha256sum -c -; \
+    unzip -q "${RCLONE_ARCHIVE}" -d /tmp; \
+    install -m 0755 "/tmp/rclone-${RCLONE_VERSION}-linux-${TARGETARCH}/rclone" /usr/local/bin/rclone
+
+# ---------------------------------------------------------------------------
+# Stage 3: Ephemeral maintenance & disaster-recovery toolbox
+# Run via: docker compose --profile maintenance run --rm vw-maintenance
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_SLIM_IMAGE}
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        sqlite3 \
+        ca-certificates \
+        curl \
+        jq \
+        zstd \
+        tar \
+        less \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=packer-builder /usr/local/bin/vw-packer /usr/local/bin/vw-packer
+COPY --from=tools-fetcher /usr/local/bin/age /usr/local/bin/age
+COPY --from=tools-fetcher /usr/local/bin/age-keygen /usr/local/bin/age-keygen
+COPY --from=tools-fetcher /usr/local/bin/rclone /usr/local/bin/rclone
+
+# Smoke tests for maintenance toolchain
+RUN vw-packer --self-test \
+    && rclone --version \
+    && sqlite3 --version \
+    && age-keygen --version
+
+# Default UID:GID aligned with distroless :nonroot (override via compose user:)
+USER 65532:65532
+WORKDIR /tmp
+CMD ["/bin/bash"]

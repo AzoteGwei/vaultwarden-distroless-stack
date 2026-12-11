@@ -1,0 +1,77 @@
+# syntax=docker/dockerfile:1.7
+
+ARG RUST_BUILDER_IMAGE=rust:1-trixie
+ARG DEBIAN_SLIM_IMAGE=debian:trixie-slim
+ARG DISTROLESS_CC_IMAGE=gcr.io/distroless/cc-debian13:nonroot
+
+# ---------------------------------------------------------------------------
+# Stage 1: Build vw-packer (bundled SQLite + Sequoia crypto-openssl on Debian 13)
+# ---------------------------------------------------------------------------
+FROM ${RUST_BUILDER_IMAGE} AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        pkg-config \
+        libssl-dev \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY Cargo.toml Cargo.lock* ./
+COPY crates ./crates
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/workspace/target \
+    cargo build --locked --release -p vw-packer \
+    && cp target/release/vw-packer /usr/local/bin/vw-packer
+
+RUN ldd /usr/local/bin/vw-packer
+
+# ---------------------------------------------------------------------------
+# Stage 2: Fetch and SHA-256 verify official static `age` release (supports age-pq)
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_SLIM_IMAGE} AS age-fetcher
+
+ARG TARGETARCH
+ARG AGE_VERSION=v1.4.0
+ARG AGE_SHA256_AMD64
+ARG AGE_SHA256_ARM64
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        tar \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+        amd64) SHA="${AGE_SHA256_AMD64}" ;; \
+        arm64) SHA="${AGE_SHA256_ARM64}" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    ARCHIVE="age-${AGE_VERSION}-linux-${TARGETARCH}.tar.gz"; \
+    URL="https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/${ARCHIVE}"; \
+    curl -fsSL "${URL}" -o "${ARCHIVE}"; \
+    echo "${SHA}  ${ARCHIVE}" | sha256sum -c -; \
+    tar -xzf "${ARCHIVE}" -C /tmp; \
+    install -m 0755 /tmp/age/age /usr/local/bin/age
+
+# ---------------------------------------------------------------------------
+# Stage 3: Distroless runtime (air-gapped container: network_mode: none)
+# ---------------------------------------------------------------------------
+FROM ${DISTROLESS_CC_IMAGE}
+
+ENV AGE_BIN=/usr/local/bin/age \
+    VW_CONFIG=/config/backup.toml \
+    VW_DATA_DIR=/data \
+    VW_TMP_DIR=/tmp
+
+COPY --from=builder /usr/local/bin/vw-packer /app/vw-packer
+COPY --from=age-fetcher /usr/local/bin/age /usr/local/bin/age
+
+# Build-time smoke test: SQLite WAL hot-backup + static age + Sequoia OpenSSL round-trip
+RUN ["/app/vw-packer", "--self-test"]
+
+ENTRYPOINT ["/app/vw-packer"]
+CMD ["daemon"]

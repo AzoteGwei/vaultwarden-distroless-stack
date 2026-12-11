@@ -1,0 +1,11 @@
+# Example rclone.conf — place at `./rclone/rclone.conf` (mounted :rw to vw-shipper)
+# Recommended for S3 / R2 / B2: grant PutObject-only (Append-Only) credentials
+# and configure a Bucket Lifecycle rule to expire old backups automatically.
+
+[r2]
+type = s3
+provider = Cloudflare
+access_key_id = REPLACE_WITH_ACCESS_KEY
+secret_access_key = REPLACE_WITH_SECRET_KEY
+endpoint = https://REPLACE_ACCOUNT_ID.r2.cloudflarestorage.com
+acl = private

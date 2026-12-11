@@ -1,0 +1,41 @@
+# Single Source of Truth mounted read-only (:ro) to both vw-packer and vw-shipper.
+# Contains NO secrets or tokens.
+
+version = 1
+
+[schedule]
+cron = "0 3 * * *"                # 5-field or 6-field standard cron (uses container TZ)
+sqlite_busy_timeout_ms = 5000     # Yield to Vaultwarden writer transactions
+sqlite_step_pages = 100           # Pages copied per sqlite3_backup_step
+sqlite_step_sleep_ms = 10         # Pause between steps (ms)
+
+[staging]
+dir = "/staging"                  # vw-packer :rw, vw-shipper :ro
+retention_floor = 1               # Always keep at least the newest N archives per target
+
+[webhook]
+enabled = false
+url = "https://example.com/hook"
+format = "json"                   # "json" | "text" (text works directly with ntfy)
+auth_header = ""                  # Optional; prefer injecting via VW_WEBHOOK_AUTH env var
+hmac_secret_env = "VW_WEBHOOK_HMAC_SECRET"
+timeout_secs = 15
+
+[[targets]]
+id = "s3-cold"
+encryptor = "age"                 # "age" (default, supports age-pq) | "openpgp"
+public_key_file = "/keys/s3-pq.pub"
+rclone_remote = "r2:vw-backups/s3-cold"
+keep_local = 7
+allow_remote_prune = false        # Append-Only anti-ransomware default; use bucket Lifecycle rules
+remote_keep_days = 30
+
+# [[targets]]
+# id = "onedrive-pgp"
+# encryptor = "openpgp"           # Supports classic GPG (RFC 4880) & Sequoia PQC (RFC 9580)
+# public_key_file = "/keys/backup.asc"
+# expected_fingerprint = "REPLACE_WITH_40_OR_64_HEX_FINGERPRINT"
+# rclone_remote = "od:VaultwardenBackups"
+# keep_local = 3
+# allow_remote_prune = false
+# remote_keep_days = 30

@@ -1,0 +1,22 @@
+[package]
+name = "vw-packer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+hex.workspace = true
+libc.workspace = true
+rusqlite.workspace = true
+sequoia-openpgp.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+vw-common = { path = "../vw-common" }
+zstd.workspace = true

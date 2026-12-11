@@ -1,0 +1,101 @@
+name: Upstream Version & SHA256 Check
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve latest upstream releases & compute SHA256 checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          latest_tag() {
+            curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/$1/releases/latest" | jq -r '.tag_name'
+          }
+
+          sha256_url() {
+            local url="$1"
+            local tmpfile
+            tmpfile=$(mktemp)
+            curl -fsSL "$url" -o "$tmpfile"
+            local sum
+            sum=$(sha256sum "$tmpfile" | awk '{print $1}')
+            rm -f "$tmpfile"
+            echo "$sum"
+          }
+
+          resolve_digest() {
+            local image="$1"
+            local digest
+            digest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest.Digest}}' | tr -d '"')
+            echo "${image}@${digest}"
+          }
+
+          RUST_BUILDER_IMAGE=$(resolve_digest "rust:1-trixie")
+          DISTROLESS_CC_IMAGE=$(resolve_digest "gcr.io/distroless/cc-debian13:nonroot")
+          DEBIAN_SLIM_IMAGE=$(resolve_digest "debian:trixie-slim")
+
+          VAULTWARDEN_VERSION=$(latest_tag "dani-garcia/vaultwarden")
+          WEB_VAULT_VERSION=$(latest_tag "dani-garcia/bw_web_builds")
+          AGE_VERSION=$(latest_tag "FiloSottile/age")
+          RCLONE_VERSION=$(latest_tag "rclone/rclone")
+
+          WEB_VAULT_SHA256=$(sha256_url "https://github.com/dani-garcia/bw_web_builds/releases/download/${WEB_VAULT_VERSION}/bw_web_${WEB_VAULT_VERSION}.tar.gz")
+          AGE_SHA256_AMD64=$(sha256_url "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-amd64.tar.gz")
+          AGE_SHA256_ARM64=$(sha256_url "https://github.com/FiloSottile/age/releases/download/${AGE_VERSION}/age-${AGE_VERSION}-linux-arm64.tar.gz")
+          RCLONE_SHA256_AMD64=$(sha256_url "https://github.com/rclone/rclone/releases/download/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip")
+          RCLONE_SHA256_ARM64=$(sha256_url "https://github.com/rclone/rclone/releases/download/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-arm64.zip")
+
+          cat > containers/versions.env <<EOF
+          # Single source of truth for pinned upstream versions and SHA-256 checksums.
+          # Updated automatically by \`.github/workflows/upstream-check.yml\` via PR.
+          #
+          # Base images (Debian 13 Trixie with OpenSSL 3.5+ for Sequoia PQC ML-KEM support).
+          RUST_BUILDER_IMAGE=${RUST_BUILDER_IMAGE}
+          DISTROLESS_CC_IMAGE=${DISTROLESS_CC_IMAGE}
+          DEBIAN_SLIM_IMAGE=${DEBIAN_SLIM_IMAGE}
+
+          # Vaultwarden backend (Git tag / commit)
+          VAULTWARDEN_VERSION=${VAULTWARDEN_VERSION}
+          VAULTWARDEN_REPO=https://github.com/dani-garcia/vaultwarden.git
+
+          # Vaultwarden web-vault static release (dani-garcia/bw_web_builds)
+          WEB_VAULT_VERSION=${WEB_VAULT_VERSION}
+          WEB_VAULT_SHA256=${WEB_VAULT_SHA256}
+
+          # FiloSottile/age (v1.3.0+ supports post-quantum age-pq)
+          AGE_VERSION=${AGE_VERSION}
+          AGE_SHA256_AMD64=${AGE_SHA256_AMD64}
+          AGE_SHA256_ARM64=${AGE_SHA256_ARM64}
+
+          # rclone static release
+          RCLONE_VERSION=${RCLONE_VERSION}
+          RCLONE_SHA256_AMD64=${RCLONE_SHA256_AMD64}
+          RCLONE_SHA256_ARM64=${RCLONE_SHA256_ARM64}
+          EOF
+
+      - name: Create Pull Request if versions changed
+        uses: peter-evans/create-pull-request@v7
+        with:
+          commit-message: "chore(versions): update pinned upstream versions and SHA256"
+          title: "chore(versions): bump pinned upstream releases & digests"
+          body: |
+            Automated daily check detected updated upstream releases or base image digests in `containers/versions.env`.
+
+            Merging this PR will trigger native `amd64` + `arm64` builds, distroless `--self-test` smoke tests, and Cosign keyless signing.
+          branch: chore/upstream-versions
+          delete-branch: true

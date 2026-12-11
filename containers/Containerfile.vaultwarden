@@ -1,0 +1,82 @@
+# syntax=docker/dockerfile:1.7
+
+ARG RUST_BUILDER_IMAGE=rust:1-trixie
+ARG DEBIAN_SLIM_IMAGE=debian:trixie-slim
+ARG DISTROLESS_CC_IMAGE=gcr.io/distroless/cc-debian13:nonroot
+
+# ---------------------------------------------------------------------------
+# Stage 1: Deterministic Rust build of Vaultwarden (Debian 13 / glibc / OpenSSL 3.5)
+# ---------------------------------------------------------------------------
+FROM ${RUST_BUILDER_IMAGE} AS vw-builder
+
+ARG VAULTWARDEN_VERSION=1.35.4
+ARG VAULTWARDEN_REPO=https://github.com/dani-garcia/vaultwarden.git
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        pkg-config \
+        libssl-dev \
+        libsqlite3-dev \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN git clone --depth 1 --branch "${VAULTWARDEN_VERSION}" "${VAULTWARDEN_REPO}" vaultwarden
+
+WORKDIR /src/vaultwarden
+ENV CARGO_PROFILE_RELEASE_LTO=thin \
+    CARGO_PROFILE_RELEASE_STRIP=true \
+    CARGO_PROFILE_RELEASE_DEBUG=0
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/vaultwarden/target \
+    cargo build --locked --release --features sqlite \
+    && cp target/release/vaultwarden /usr/local/bin/vaultwarden
+
+# Verify dynamic library links before copying to distroless
+RUN ldd /usr/local/bin/vaultwarden
+
+# ---------------------------------------------------------------------------
+# Stage 2: Fetch and SHA-256 verify official web-vault static bundle
+# ---------------------------------------------------------------------------
+FROM ${DEBIAN_SLIM_IMAGE} AS web-vault-fetcher
+
+ARG WEB_VAULT_VERSION=v2025.12.1
+ARG WEB_VAULT_SHA256
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        ca-certificates \
+        tar \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /tmp
+RUN set -eu; \
+    ARCHIVE="bw_web_${WEB_VAULT_VERSION}.tar.gz"; \
+    URL="https://github.com/dani-garcia/bw_web_builds/releases/download/${WEB_VAULT_VERSION}/${ARCHIVE}"; \
+    curl -fsSL "${URL}" -o "${ARCHIVE}"; \
+    echo "${WEB_VAULT_SHA256}  ${ARCHIVE}" | sha256sum -c -; \
+    mkdir -p /web-vault; \
+    tar -xzf "${ARCHIVE}" -C /web-vault --strip-components=1
+
+# ---------------------------------------------------------------------------
+# Stage 3: Distroless runtime (Debian 13 nonroot, no shell, no pkg manager)
+# ---------------------------------------------------------------------------
+FROM ${DISTROLESS_CC_IMAGE}
+
+ENV ROCKET_ADDRESS=0.0.0.0 \
+    ROCKET_PORT=80 \
+    DATA_FOLDER=/data \
+    WEB_VAULT_FOLDER=/web-vault \
+    WEB_VAULT_ENABLED=true
+
+COPY --from=vw-builder /usr/local/bin/vaultwarden /vaultwarden
+COPY --from=web-vault-fetcher /web-vault /web-vault
+
+# Build-time smoke test: immediately fails build if any .so or glibc symbol is missing
+RUN ["/vaultwarden", "--version"]
+
+EXPOSE 80
+WORKDIR /
+ENTRYPOINT ["/vaultwarden"]

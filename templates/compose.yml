@@ -1,0 +1,116 @@
+# Vaultwarden Distroless Stack — Default Docker/Podman Compose Template
+# Images published to DockerHub under namespace `azotegwei`
+#
+# Quick start:
+#   1. Copy `.env.example` to `.env` and adjust PUID/PGID/TZ/DOMAIN
+#   2. Place public keys in `./keys/` and configure `./configs/backup.toml`
+#   3. Place rclone remote config in `./rclone/rclone.conf`
+#   4. Run: docker compose up -d
+#   5. Verify backup once:
+#        docker compose run --rm vw-packer run --once
+#        docker compose run --rm vw-shipper run --once
+
+services:
+  vaultwarden:
+    image: azotegwei/vaultwarden-distroless:latest
+    container_name: vaultwarden
+    restart: unless-stopped
+    user: "${PUID:-65532}:${PGID:-65532}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=${TZ:-UTC}
+      - DOMAIN=${VW_DOMAIN:-https://vault.example.com}
+      - SIGNUPS_ALLOWED=${VW_SIGNUPS_ALLOWED:-false}
+    volumes:
+      - ${VW_DATA_PATH:-./vw-data}:/data:rw
+    networks:
+      - vw-net
+    ports:
+      - "${VW_BIND_ADDR:-127.0.0.1:8080}:80"
+
+  vw-packer:
+    image: azotegwei/vw-packer:latest
+    container_name: vw-packer
+    restart: unless-stopped
+    user: "${PUID:-65532}:${PGID:-65532}"
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=${TZ:-UTC}
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      - VW_CONFIG=/config/backup.toml
+      - VW_DATA_DIR=/data
+      - VW_TMP_DIR=/tmp
+    volumes:
+      - ${VW_DATA_PATH:-./vw-data}:/data:rw
+      - ${VW_STAGING_PATH:-./vw-staging}:/staging:rw
+      - ${VW_CONFIGS_PATH:-./configs}/backup.toml:/config/backup.toml:ro
+      - ${VW_KEYS_PATH:-./keys}:/keys:ro
+
+  vw-shipper:
+    image: azotegwei/vw-shipper:latest
+    container_name: vw-shipper
+    restart: unless-stopped
+    user: "${PUID:-65532}:${PGID:-65532}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=${TZ:-UTC}
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      - VW_CONFIG=/config/backup.toml
+      - RCLONE_CONFIG=/rclone/rclone.conf
+      - VW_STATE_DIR=/state
+      - VW_WEBHOOK_AUTH=${VW_WEBHOOK_AUTH:-}
+      - VW_WEBHOOK_HMAC_SECRET=${VW_WEBHOOK_HMAC_SECRET:-}
+    volumes:
+      - ${VW_STAGING_PATH:-./vw-staging}:/staging:ro
+      - ${VW_CONFIGS_PATH:-./configs}/backup.toml:/config/backup.toml:ro
+      - ${VW_RCLONE_PATH:-./rclone}:/rclone:rw
+      - ${VW_STATE_PATH:-./shipper-state}:/state:rw
+    networks:
+      - egress-net
+
+  vw-maintenance:
+    image: azotegwei/vw-maintenance:latest
+    container_name: vw-maintenance
+    profiles:
+      - maintenance
+    user: "${PUID:-65532}:${PGID:-65532}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ${VW_DATA_PATH:-./vw-data}:/data:rw
+      - ${VW_STAGING_PATH:-./vw-staging}:/staging:rw
+      - ${VW_CONFIGS_PATH:-./configs}/backup.toml:/config/backup.toml:ro
+      - ${VW_KEYS_PATH:-./keys}:/keys:ro
+      - ${VW_RCLONE_PATH:-./rclone}:/rclone:rw
+      - ${VW_STATE_PATH:-./shipper-state}:/state:rw
+    networks:
+      - egress-net
+
+networks:
+  vw-net:
+    driver: bridge
+  egress-net:
+    driver: bridge

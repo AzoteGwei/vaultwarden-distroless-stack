@@ -1,0 +1,27 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Node / PWA
+/pwa/node_modules/
+/pwa/dist/
+/pwa/dist-single/
+/pwa/.vite/
+/pwa/.ssr-temp/
+.pnpm-store/
+*.log
+
+# Local secrets / runtime data
+.env
+*.key
+*.pem
+*.sec
+rclone.conf
+vw-data/
+vw-staging/
+vw-backups/
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
