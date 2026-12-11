@@ -252,7 +252,7 @@ impl Write for TargetStreamEncryptor {
 }
 
 pub struct AgeStreamEncryptor {
-    child: Child,
+    child: Option<Child>,
     stdin: Option<ChildStdin>,
     pump_handle: Option<JoinHandle<Result<(String, u64)>>>,
 }
@@ -280,7 +280,7 @@ impl AgeStreamEncryptor {
         });
 
         Ok(Self {
-            child,
+            child: Some(child),
             stdin: Some(stdin),
             pump_handle: Some(pump_handle),
         })
@@ -299,6 +299,8 @@ impl AgeStreamEncryptor {
 
         let output = self
             .child
+            .take()
+            .context("age child process missing")?
             .wait_with_output()
             .context("failed waiting for age process")?;
 
@@ -313,6 +315,20 @@ impl AgeStreamEncryptor {
 
         let (sha256, size_bytes) = pump_res?;
         Ok(EncryptedOutputStats { sha256, size_bytes })
+    }
+}
+
+impl Drop for AgeStreamEncryptor {
+    fn drop(&mut self) {
+        // Reap child process on early error/drop so PID 1 never accumulates zombies.
+        drop(self.stdin.take());
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(handle) = self.pump_handle.take() {
+            let _ = handle.join();
+        }
     }
 }
 

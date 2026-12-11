@@ -150,7 +150,7 @@ async fn run_preflight(
                 Err(err) => report.warn(
                     check_name,
                     format!("{err:#}"),
-                    "Verify rclone.conf credentials, network egress, and remote name.",
+                    "Verify rclone.conf credentials and network egress. If using an Append-Only (PutObject-only) key without ListBucket, this warning is expected; set VW_SKIP_REMOTE_PROBE=1 to silence it.",
                 ),
             }
         }
