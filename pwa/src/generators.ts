@@ -126,7 +126,7 @@ services:
     networks:
       - vw-net
     ports:
-      - "\${VW_BIND_ADDR:-${cfg.bindAddr}}:80"
+      - "\${VW_BIND_ADDR:-${cfg.bindAddr}}:8080"
 
   vw-packer:
     image: ${ns}/vw-packer:latest
@@ -150,7 +150,7 @@ services:
     volumes:
       - ${p.vwData}:/data:${rw}
       - ${p.staging}:/staging:${rw}
-      - ${p.configs}/backup.toml:/config/backup.toml:${ro}
+      - ${p.configs}:/config:${ro}
       - ${p.keys}:/keys:${ro}
 
   vw-shipper:
@@ -175,7 +175,7 @@ services:
       - VW_WEBHOOK_HMAC_SECRET=\${VW_WEBHOOK_HMAC_SECRET:-}
     volumes:
       - ${p.staging}:/staging:${ro}
-      - ${p.configs}/backup.toml:/config/backup.toml:${ro}
+      - ${p.configs}:/config:${ro}
       - ${p.rcloneConfig}:/rclone:${rw}
       - ${p.shipperState}:/state:${rw}
     networks:
@@ -196,7 +196,7 @@ services:
     volumes:
       - ${p.vwData}:/data:${rw}
       - ${p.staging}:/staging:${rw}
-      - ${p.configs}/backup.toml:/config/backup.toml:${ro}
+      - ${p.configs}:/config:${ro}
       - ${p.keys}:/keys:${ro}
       - ${p.rcloneConfig}:/rclone:${rw}
       - ${p.shipperState}:/state:${rw}
@@ -317,14 +317,16 @@ do
   mkdir -p "\${dir}"
 done
 
-if [ "${p.configs}" != "./configs" ]; then
-  cp "\${SCRIPT_DIR}/configs/backup.toml" "${p.configs}/backup.toml"
+if [ -f "\${SCRIPT_DIR}/configs/backup.toml" ]; then
+  dst="${p.configs}/backup.toml"
+  [ "\${SCRIPT_DIR}/configs/backup.toml" -ef "\${dst}" ] || cp "\${SCRIPT_DIR}/configs/backup.toml" "\${dst}"
 fi
 
-if [ "${p.keys}" != "./keys" ]; then
+if [ -d "\${SCRIPT_DIR}/keys" ]; then
   for k in "\${SCRIPT_DIR}/keys"/*; do
     [ -f "\${k}" ] || continue
-    cp "\${k}" "${p.keys}/"
+    dst="${p.keys}/\$(basename -- "\${k}")"
+    [ "\${k}" -ef "\${dst}" ] || cp "\${k}" "\${dst}"
   done
 fi
 

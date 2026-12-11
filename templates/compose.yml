@@ -32,7 +32,7 @@ services:
     networks:
       - vw-net
     ports:
-      - "${VW_BIND_ADDR:-127.0.0.1:8080}:80"
+      - "${VW_BIND_ADDR:-127.0.0.1:8080}:8080"
 
   vw-packer:
     image: azotegwei/vw-packer:latest
@@ -56,7 +56,7 @@ services:
     volumes:
       - ${VW_DATA_PATH:-./vw-data}:/data:rw
       - ${VW_STAGING_PATH:-./vw-staging}:/staging:rw
-      - ${VW_CONFIGS_PATH:-./configs}/backup.toml:/config/backup.toml:ro
+      - ${VW_CONFIGS_PATH:-./configs}:/config:ro
       - ${VW_KEYS_PATH:-./keys}:/keys:ro
 
   vw-shipper:
@@ -81,7 +81,7 @@ services:
       - VW_WEBHOOK_HMAC_SECRET=${VW_WEBHOOK_HMAC_SECRET:-}
     volumes:
       - ${VW_STAGING_PATH:-./vw-staging}:/staging:ro
-      - ${VW_CONFIGS_PATH:-./configs}/backup.toml:/config/backup.toml:ro
+      - ${VW_CONFIGS_PATH:-./configs}:/config:ro
       - ${VW_RCLONE_PATH:-./rclone}:/rclone:rw
       - ${VW_STATE_PATH:-./shipper-state}:/state:rw
     networks:
@@ -102,7 +102,7 @@ services:
     volumes:
       - ${VW_DATA_PATH:-./vw-data}:/data:rw
       - ${VW_STAGING_PATH:-./vw-staging}:/staging:rw
-      - ${VW_CONFIGS_PATH:-./configs}/backup.toml:/config/backup.toml:ro
+      - ${VW_CONFIGS_PATH:-./configs}:/config:ro
       - ${VW_KEYS_PATH:-./keys}:/keys:ro
       - ${VW_RCLONE_PATH:-./rclone}:/rclone:rw
       - ${VW_STATE_PATH:-./shipper-state}:/state:rw

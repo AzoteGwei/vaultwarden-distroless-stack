@@ -46,14 +46,16 @@ do
   mkdir -p "${p}"
 done
 
-if [ -f "${SCRIPT_DIR}/configs/backup.toml" ] && [ "${VW_CONFIGS_PATH}" != "./configs" ]; then
-  cp "${SCRIPT_DIR}/configs/backup.toml" "${VW_CONFIGS_PATH}/backup.toml"
+if [ -f "${SCRIPT_DIR}/configs/backup.toml" ]; then
+  dst="${VW_CONFIGS_PATH}/backup.toml"
+  [ "${SCRIPT_DIR}/configs/backup.toml" -ef "${dst}" ] || cp "${SCRIPT_DIR}/configs/backup.toml" "${dst}"
 fi
 
-if [ -d "${SCRIPT_DIR}/keys" ] && [ "${VW_KEYS_PATH}" != "./keys" ]; then
+if [ -d "${SCRIPT_DIR}/keys" ]; then
   for k in "${SCRIPT_DIR}/keys"/*; do
     [ -f "${k}" ] || continue
-    cp "${k}" "${VW_KEYS_PATH}/"
+    dst="${VW_KEYS_PATH}/$(basename -- "${k}")"
+    [ "${k}" -ef "${dst}" ] || cp "${k}" "${dst}"
   done
 fi
 
